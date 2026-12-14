@@ -139,6 +139,8 @@ static void *llama_load(loina_engine *e, const loina_package *p, loina_job *job,
         mp.devices=s->devices;
         mp.split_mode=LLAMA_SPLIT_MODE_NONE;
         mp.n_gpu_layers=accelerated ? -1 : 0;
+        /* CPU repacking changes Q6 logits and breaks direct mapping of weights. */
+        mp.use_extra_bufts=accelerated;
         mp.load_mode=accelerated ? LLAMA_LOAD_MODE_AUTO : LLAMA_LOAD_MODE_MMAP;
         mp.progress_callback=load_progress;mp.progress_callback_user_data=job;
         s->model=llama_model_load_from_file(path,mp);

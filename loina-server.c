@@ -23,8 +23,9 @@ int loina_server_run(const loina_server_config *c) {
         "--cors-origins","*","--cors-headers","Content-Type,Authorization",
         "--device",device,"--gpu-layers",strcmp(device,"none") ? "99" : "0",
         "--cache-type-k","q8_0","--cache-type-v","q4_0",
-        "--flash-attn","on",NULL,NULL,NULL};
+        "--flash-attn","on",NULL,NULL,NULL,NULL};
     int count=0;while(args[count])count++;
+    if (!strcmp(device,"none")) args[count++]="--no-repack";
     if (c->projector && *c->projector) { args[count++]="--mmproj";args[count++]=c->projector; }
     else args[count++]="--no-mmproj";
     return loina_server_main(count,(char **)args);

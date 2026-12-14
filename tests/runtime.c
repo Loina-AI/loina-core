@@ -105,6 +105,7 @@ int main(int argc, char **argv) {
     struct llama_model_params mp=llama_model_default_params();
     mp.devices=devices;mp.n_gpu_layers=cpu ? 0 : -1;
     mp.split_mode=LLAMA_SPLIT_MODE_NONE;
+    mp.use_extra_bufts=!cpu;
     mp.load_mode=cpu ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_AUTO;
     const char *cpu_weights=getenv("LOINA_TEST_CPU_WEIGHTS");
     struct llama_model_tensor_buft_override overrides[]={

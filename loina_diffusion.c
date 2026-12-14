@@ -66,13 +66,13 @@ static void *diffusion_load(loina_engine *e, const loina_package *p, loina_job *
         sd_opt_set_string(params,"params_backend","CPU")==SD_STATUS_OK &&
         (!backend || sd_opt_set_string(params,"backend",backend)==SD_STATUS_OK);
     ggml_log_get(&s->log,&s->log_user);
-    sd_set_log_callback(diffusion_log,s);
+    sd_set_log_callback(diffusion_log,s,false);
     if (configured) sd_ctx_create(params,&s->context);
     sd_opt_free(params);
     /* Chat shares GGML's logger; SD messages keep their separate callback. */
     ggml_log_set(s->log,s->log_user);
     if (!s->context) {
-        sd_set_log_callback(NULL,NULL);ggml_log_set(s->log,s->log_user);free(s);
+        sd_set_log_callback(NULL,NULL,false);ggml_log_set(s->log,s->log_user);free(s);
         loina_fail(error,LOINA_RUNTIME_ERROR,"Cannot initialize Sana Sprint package: %s",sd_get_last_error());return NULL;
     }
     return s;
@@ -80,12 +80,12 @@ static void *diffusion_load(loina_engine *e, const loina_package *p, loina_job *
 static void diffusion_unload(void *pointer) {
     diffusion_state *s=pointer;
     sd_ctx_free(s->context);
-    sd_set_log_callback(NULL,NULL);ggml_log_set(s->log,s->log_user);free(s);
+    sd_set_log_callback(NULL,NULL,false);ggml_log_set(s->log,s->log_user);free(s);
 }
-static void diffusion_progress(int step, int steps, float time, void *pointer) {
-    (void)time;
+static void diffusion_progress(const sd_generation_progress_t *event, void *pointer) {
+    int64_t step=event->completed,steps=event->total;
     diffusion_state *s=pointer;
-    if (!s->decoding && steps==s->job->request.steps && step>0) {
+    if (!s->decoding && !strcmp(event->stage,"sampling") && steps>0 && step>0) {
         int progress=10+20*step/steps;
         if (progress>s->progress) {
             s->progress=progress;
@@ -133,6 +133,11 @@ static loina_status diffusion_image(void *pointer, loina_job *job, loina_error *
     }
     sd_img_gen_opt_t *params=sd_img_gen_opt_create();
     if (!params) { sd_tensor_free(input);return loina_fail(error,LOINA_MEMORY,"Cannot allocate image options"); }
+    /* A 384px tile covers 1024px in three passes per axis with 64px overlap.
+       Keep the smaller workspace on memory-constrained devices. */
+    int tile=job->engine->selected_backend==LOINA_OPENCL &&
+        job->engine->config.device.available_ram_bytes>=4ULL*1024*1024*1024 &&
+        job->request.width==1024 && job->request.height==1024 ? 384 : 256;
     bool configured=sd_opt_set_string(params,"prompt",job->prompt)==SD_STATUS_OK &&
         sd_opt_set_string(params,"negative_prompt","")==SD_STATUS_OK &&
         sd_opt_set_int(params,"width",job->request.width)==SD_STATUS_OK &&
@@ -145,8 +150,8 @@ static loina_status diffusion_image(void *pointer, loina_job *job, loina_error *
         sd_opt_set_float(params,"strength",job->request.strength)==SD_STATUS_OK &&
         sd_opt_set_int(params,"batch_count",1)==SD_STATUS_OK &&
         sd_opt_set_bool(params,"vae_tiling.enabled",true)==SD_STATUS_OK &&
-        sd_opt_set_int(params,"vae_tiling.tile_size_w",256)==SD_STATUS_OK &&
-        sd_opt_set_int(params,"vae_tiling.tile_size_h",256)==SD_STATUS_OK &&
+        sd_opt_set_int(params,"vae_tiling.tile_size_w",tile)==SD_STATUS_OK &&
+        sd_opt_set_int(params,"vae_tiling.tile_size_h",tile)==SD_STATUS_OK &&
         sd_opt_set_float(params,"vae_tiling.target_overlap",0.25)==SD_STATUS_OK &&
         (!input || sd_opt_set_tensor(params,"init_image",input)==SD_STATUS_OK);
     sd_tensor_free(input);
@@ -158,13 +163,13 @@ static loina_status diffusion_image(void *pointer, loina_job *job, loina_error *
     s->progress=0;s->decoding=false;
     if (snprintf(s->preview,sizeof(s->preview),"%s.preview.png",job->output)>=(int)sizeof(s->preview)) s->preview[0]=0;
     sd_cancel_generation(s->context,SD_CANCEL_RESET);
-    sd_set_progress_callback(diffusion_progress,s);
+    sd_ctx_set_progress_callback(s->context,diffusion_progress,s,NULL);
     sd_set_decode_callback(diffusion_decode,s);
     loina_emit(job,LOINA_PROGRESS,"Preparing image",15,0);
     sd_result_t *images=NULL;
     sd_status_t generated=sd_generate_image(s->context,params,&images);
     sd_opt_free(params);
-    sd_set_progress_callback(NULL,NULL);sd_set_decode_callback(NULL,NULL);s->job=NULL;
+    sd_ctx_set_progress_callback(s->context,NULL,NULL,NULL);sd_set_decode_callback(NULL,NULL);s->job=NULL;
     if (*s->preview) remove(s->preview);
     loina_status status;
     if (loina_job_cancelled(job)) status=loina_fail(error,LOINA_CANCELLED,"Image generation cancelled");
